@@ -33,7 +33,12 @@ const STEP_COLUMNS = [
 const COMPOSITION_COLUMNS = code => [[code, 'Código'], ['codi_nom_mp', 'Materia prima'], ['kg_per_palet', 'Kg / palet'], ['merma', 'Merma']]
 const RESOURCE_COLUMNS = [['linia', 'Recurso'], ['tipus', 'Tipo'], ['quantitat', 'Cantidad'], ['descripcio', 'Descripción'], ['comentaris', 'Comentarios']]
 
-const dayLabel = d => isBlank(d) || Number(d) === 0 ? 'Día D' : `D${Number(d) > 0 ? '+' : ''}${d}`
+const dayLabel = d => {
+  const n = Number(d)
+  if (isBlank(d) || !n) return 'Mismo día de producción'
+  const days = `${Math.abs(n)} día${Math.abs(n) === 1 ? '' : 's'}`
+  return n < 0 ? `${days} antes de producción` : `${days} después de producción`
+}
 
 function timeLabel(rows) {
   const r = rows.find(x => !isBlank(x.minuts_min) || !isBlank(x.minuts_max))
