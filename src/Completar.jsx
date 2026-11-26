@@ -47,22 +47,27 @@ const timeValues = v => {
   return { minuts_min: min ?? max, minuts_max: max, temps_unitat: per, temps_quantitat: per === 'fix' ? null : num(v.qty) ?? 1 }
 }
 
+// Es poden marcar diversos perfils: es desen com «A / B», que vol dir que ho pot fer qualsevol d'ells
 function PeopleInputs({ v, set, onlyProfile }) {
+  const sel = v.profiles || []
+  const toggle = p => set({ ...v, profiles: sel.includes(p) ? sel.filter(x => x !== p) : [...sel, p] })
+  const nobody = v.n === '0'
   return (
     <span className="row">
       {!onlyProfile && <>
         <input className="n" placeholder="nº" value={v.n ?? ''} onChange={e => set({ ...v, n: e.target.value })} />
         <span>persona(s)</span>
       </>}
-      <select value={v.profile || ''} onChange={e => set({ ...v, profile: e.target.value })}>
-        <option value="">perfil…</option>
-        {PROFILES.map(p => <option key={p}>{p}</option>)}
-      </select>
-      {!onlyProfile && <label className="chk"><input type="checkbox" checked={v.n === '0'} onChange={e => set({ ...v, n: e.target.checked ? '0' : '' })} /> nadie (va solo, o lo hace quien ya está en otro paso)</label>}
+      {!nobody && <span className="profiles">
+        {PROFILES.map(p => <label key={p} className={`pill ${sel.includes(p) ? 'on' : ''}`}><input type="checkbox" checked={sel.includes(p)} onChange={() => toggle(p)} />{p}</label>)}
+        {sel.length > 1 && <span className="muted">cualquiera de ellos</span>}
+      </span>}
+      {!onlyProfile && <label className="chk"><input type="checkbox" checked={nobody} onChange={e => set({ ...v, n: e.target.checked ? '0' : '' })} /> nadie (va solo, o lo hace quien ya está en otro paso)</label>}
     </span>
   )
 }
-const peopleValues = v => num(v.n) === 0 ? { persones_necessaries: 0, perfils_de_persona: null } : { persones_necessaries: num(v.n), perfils_de_persona: v.profile || null }
+const profileValue = v => (v.profiles || []).join(' / ') || null
+const peopleValues = v => num(v.n) === 0 ? { persones_necessaries: 0, perfils_de_persona: null } : { persones_necessaries: num(v.n), perfils_de_persona: profileValue(v) }
 
 /* ═══ 1. Personal i màquines ═══ */
 function Staff({ profile, db }) {
@@ -149,7 +154,7 @@ function Operation({ op, data, db }) {
       const r = await db.updateRows('flux', op.ids.temps, timeValues(t))
       if (r.error) return r
     }
-    if (onlyProfile) return db.updateRows('flux', op.ids.perfil, { perfils_de_persona: pp.profile || null })
+    if (onlyProfile) return db.updateRows('flux', op.ids.perfil, { perfils_de_persona: profileValue(pp) })
     if (num(pp.n) === null) return { error: null }
     // Les persones només van on encara no n'hi ha
     const ids = [...new Set([...op.ids.temps, ...op.ids.persones])].filter(id => isBlank(byId.get(id)?.persones_necessaries))
@@ -159,6 +164,7 @@ function Operation({ op, data, db }) {
   return (
     <div className="card">
       <div className="head"><b>{op.label}</b><span className="muted">{op.products.length} productos · falta {op.missing.map(w => ({ temps: 'tiempo', persones: 'personas', perfil: 'perfil' })[w]).join(', ')}</span></div>
+      {op.withinLabel && <div className="muted">Sin tiempo propio: va dentro del tiempo de {op.withinLabel}. Solo falta saber quién lo hace.</div>}
       {needsTime && <div className="row"><span className="lbl">Tiempo</span><TimeInputs v={t} set={setT} /></div>}
       {(needsPeople || onlyProfile) && <div className="row"><span className="lbl">{onlyProfile ? 'Perfil' : 'Quién'}</span><PeopleInputs v={pp} set={setP} onlyProfile={onlyProfile} /></div>}
       <div className="row"><button onClick={apply}>Aplicar a los {op.products.length} productos</button><span className="msg">{msg}</span></div>
@@ -241,7 +247,7 @@ function Question({ q, product, db }) {
   const save = () => run(async () => {
     if (q.kind === 'temps') return db.updateRows('flux', tg.ids, timeValues(v))
     if (q.kind === 'persones') return db.updateRows('flux', tg.ids, peopleValues(v))
-    if (q.kind === 'perfil') return db.updateRows('flux', tg.ids, { perfils_de_persona: v.profile || null })
+    if (q.kind === 'perfil') return db.updateRows('flux', tg.ids, { perfils_de_persona: profileValue(v) })
     if (q.kind === 'frequencia') return db.updateRows('flux', tg.ids, { frequencia: v.freq || null })
     if (q.on === 'no_classificat') {
       // No es perd: passa als comentaris del producte
@@ -317,6 +323,10 @@ export const COMPLETAR_CSS = `
   .inf button:disabled { opacity: .4; cursor: default; }
   .inf button.link { background: none !important; color: #b42318 !important; border: none !important; text-decoration: underline; padding: 0 4px !important; }
   .inf .chk { display: flex; gap: 4px; align-items: center; color: #5a6878; }
+  .inf .profiles { display: inline-flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .inf .pill { display: inline-flex; gap: 3px; align-items: center; padding: 2px 8px; border: 1px solid #9fb0c2; border-radius: 12px; cursor: pointer; font-size: 13px; }
+  .inf .pill.on { background: #1a2330; color: #fff; border-color: #1a2330; }
+  .inf .pill input { display: none; }
   .inf .msg { color: #1d7a3a; font-size: 12px; }
   .inf .qs li { margin: 10px 0; padding-bottom: 8px; border-bottom: 1px solid #eef2f6; }
   .inf .fam { margin: 8px 0 12px; }

@@ -4,29 +4,38 @@
 
 const isBlank = v => v === null || v === undefined || String(v).trim() === ''
 
-// Operacions que es repeteixen a gairebé tots els productes: es pregunten UNA sola vegada per a
-// tots, no producte per producte. L'ordre importa: guanya el primer grup que coincideix.
+// Operacions que es repeteixen a gairebé tots els productes. L'ordre importa: guanya el primer grup
+// que coincideix. El 'mode' diu com les tracta el planificador (criteri de l'encarregat, 24/11/2026):
+//   comuna       (per defecte) es pregunta UNA sola vegada i la resposta val per a tots els productes
+//   producte     cada producte és diferent: es pregunta producte per producte. 'hint' és el valor habitual
+//   parallel     no té temps propi: va dins del temps del pas 'within' (p. ex. es paletitza al ritme
+//                de l'encaixat). Amb people: false tampoc necessita ningú més: ho fa qui ja hi és
+//   sense_temps  no ocupa temps de línia ni persones: no es planifica
 export const COMMON_OPERATIONS = [
   { key: 'retractilat', label: 'Retractilado y almacenaje del palet', re: /retractil/i },
-  { key: 'paletitzacio', label: 'Paletizado', re: /paletitz/i },
+  { key: 'paletitzacio', label: 'Paletizado', re: /paletitz/i, mode: 'parallel', within: /^encaixat/i, withinLabel: 'el encajado' },
   { key: 'etiquetat', label: 'Etiquetado de cajas', re: /etiquet/i },
-  { key: 'carros_buits', label: 'Llevar y lavar los carros vacíos', re: /carros? buits|rentat de carros/i },
-  { key: 'preparacio_carros', label: 'Preparación de carros', re: /preparaci[óo] (de )?carros/i },
+  { key: 'carros_buits', label: 'Llevar y lavar los carros vacíos', re: /carros? buits|rentat de carros/i, mode: 'sense_temps' },
+  // Carros i safates són la mateixa operació: posar la làmina de plàstic a les safates del carro
+  { key: 'preparacio_carros', label: 'Preparación de carros y bandejas (lámina de plástico)', re: /preparaci[óo] (de )?(carros|safates|bandej)/i, mode: 'producte', hint: 'lo habitual son 20 min cada 56 bandejas' },
   { key: 'materies_primeres', label: 'Preparación de materias primas', re: /mat[èe]ries primeres|matèria primera/i },
-  { key: 'llaunes', label: 'Abrir latas y pesar ingredientes', re: /llaunes/i },
-  { key: 'rustideres', label: 'Vaciar el relleno en rustideras', re: /(buidat|dividir|passar).*rustider/i },
-  { key: 'nevera', label: 'Guardar o pasar el relleno a la nevera', re: /nevera/i },
+  // Les tres de cuina van dins del temps de cocció i les fa el cuiner que ja hi és
+  { key: 'llaunes', label: 'Abrir latas y pesar ingredientes', re: /llaunes/i, mode: 'parallel', within: /cocci/i, withinLabel: 'la cocción', people: false },
+  { key: 'rustideres', label: 'Vaciar el relleno en rustideras', re: /(buidat|dividir|passar).*rustider/i, mode: 'parallel', within: /cocci/i, withinLabel: 'la cocción', people: false },
+  // Si té minuts, són d'espera (refredar), no de feina: es conserven com a retard abans del pas següent
+  { key: 'nevera', label: 'Guardar o pasar el relleno a la nevera', re: /nevera/i, mode: 'parallel', within: /cocci/i, withinLabel: 'la cocción', people: false },
   { key: 'neteja_containers', label: 'Limpieza de containers y rustideras', re: /neteja.*(container|rustider)/i },
   { key: 'neteja_turmix', label: 'Limpieza del túrmix', re: /neteja.*turmix|neteja.*túrmix/i },
   { key: 'dosificador', label: 'Preparar, purgar y calibrar el dosificador', re: /(prepar|purg|calibr|c[àa]rrega).*dosificador/i },
   { key: 'calibratge_detectors', label: 'Calibrar los detectores de metales', re: /calibr.*detector/i },
   { key: 'neteja_encaixat', label: 'Limpieza de precintadora, máquina de encajar y detectores', re: /neteja.*(precintador|detector|encaixar)/i },
-  { key: 'encaixat', label: 'Encajado', re: /^encaixat/i },
-  { key: 'neteja_cuina', label: 'Limpieza de ollas, fogones, abrelatas y utensilios', re: /neteja.*(olla|olles|fog|abrelatas|estris|utensilis|mezcladora|remo)/i },
+  { key: 'encaixat', label: 'Encajado', re: /^encaixat/i, mode: 'producte' },
+  { key: 'neteja_cuina', label: 'Limpieza de ollas, fogones, abrelatas y utensilios', re: /neteja.*(olla|olles|fog|abrelatas|estris|utensilis|mezcladora|remo)/i, mode: 'producte' },
   { key: 'encolant', label: 'Batido del encolante', re: /encolant/i },
   { key: 'oblees', label: 'Abrir obleas y pasarlas a cajas', re: /obrir.*oblea|oblea.*caixes/i },
-  { key: 'safates', label: 'Preparación de bandejas (lámina de plástico)', re: /safates/i },
 ]
+
+export const modeOf = op => op?.mode || 'comuna'
 
 // Un pas de dosificació ocupa el dosificador durant el fabricat: el seu temps és el del fabricat
 const SHARES_PRODUCTION_TIME = /^dosificaci[óo]$/i
@@ -98,11 +107,19 @@ function productGaps(p, data) {
   const common = []
   for (const s of steps) {
     const label = `Paso ${s.pas} «${s.accio || 'sin nombre'}»`
-    const op = commonOperation(s.accio)
+    const found = commonOperation(s.accio)
+    const mode = modeOf(found)
+    if (mode === 'sense_temps') continue
+    // Les que depenen de cada producte es pregunten al producte, amb el valor habitual com a pista
+    const op = mode === 'producte' ? null : found
+    const hint = found?.hint ? ` (${found.hint})` : ''
     const people = s.rows.map(r => r.persones_necessaries).filter(v => !isBlank(v))
-    const noTime = !s.rows.some(hasTime) && !SHARES_PRODUCTION_TIME.test(s.accio.trim())
-    const noPeople = s.rows.some(hasTime) && people.length === 0
-    const noProfile = people.some(n => Number(n) > 0) && !s.rows.some(r => !isBlank(r.perfils_de_persona))
+    const ownTime = mode !== 'parallel' && !SHARES_PRODUCTION_TIME.test(s.accio.trim())
+    const needsPeople = !(mode === 'parallel' && found.people === false)
+    const noTime = ownTime && !s.rows.some(hasTime)
+    // Un pas en paral·lel no té temps propi, però si necessita gent s'ha de saber qui
+    const noPeople = needsPeople && (s.rows.some(hasTime) || mode === 'parallel') && people.length === 0
+    const noProfile = needsPeople && people.some(n => Number(n) > 0) && !s.rows.some(r => !isBlank(r.perfils_de_persona))
     // Les operacions comunes es pregunten una sola vegada per a tots els productes
     const ids = s.rows.map(r => r.id)
     if (op) {
@@ -111,7 +128,7 @@ function productGaps(p, data) {
       if (noProfile) common.push({ key: op.key, what: 'perfil', ids })
     } else {
       const step = { table: 'flux', ids }
-      if (noTime) ask(`pas ${s.pas}`, `${label}: ¿cuánto tarda? (tiempo fijo, o por kg, caja, carro o palet)`, 'temps', step)
+      if (noTime) ask(`pas ${s.pas}`, `${label}: ¿cuánto tarda? (tiempo fijo, o por kg, caja, carro o palet)${hint}`, 'temps', step)
       if (noPeople) ask(`pas ${s.pas}`, `${label}: ¿cuántas personas y de qué perfil? (o «nadie», o «lo hace quien ya está en otro paso»)`, 'persones', step)
       if (noProfile) ask(`pas ${s.pas}`, `${label}: ¿qué perfil tienen las ${Math.max(...people.map(Number))} persona(s)?`, 'perfil', step)
     }
